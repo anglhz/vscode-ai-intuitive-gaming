@@ -33,3 +33,8 @@
 @media(max-width:650px){.hosting-lead,.hosting-process{grid-template-columns:1fr}.hosting-lead h1{font-size:38px;letter-spacing:-1.7px}.hosting-lead .hosting-tagline{font-size:20px}.hosting-lead>div>.button{width:100%}.hosting-process{padding:27px}.hosting-features{margin-top:30px}.hosting-help h2{font-size:25px}}
 
 .contact-email{padding-top:16px}.contact-email>span{display:block;font-size:14px;color:#91a6c4;margin-bottom:7px}.contact-email>a{font-size:18px;font-weight:500;color:#bad4ff;overflow-wrap:anywhere}.contact-email>a:hover{color:#fff;text-decoration:underline;text-underline-offset:4px}
+
+/* Game-specific artwork. Preserve the complete title at every viewport. */
+.game-banner{margin:0 0 40px;border:1px solid #548de449;border-radius:26px;overflow:hidden;background:#080b12;box-shadow:0 18px 55px #0004}
+.game-banner img{display:block;width:100%;height:auto}
+@media(max-width:650px){.game-banner{margin-bottom:28px;border-radius:16px}.hosting-detail .breadcrumb{margin-bottom:22px}}
