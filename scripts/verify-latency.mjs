@@ -3,55 +3,88 @@ import { measureLatency, median, initLatencyTest } from '../public/latency.js';
 
 assert.equal(median([80, 30, 50, 20, 40]), 40);
 assert.equal(median([20, 10]), 15);
-
-const marker = 'intuitive-gaming-latency-v1\n';
-const endpoint = 'https://ping.intuitive-gaming.com/latency';
-const controller = new AbortController();
-const requests = [], updates = [];
-// The 900 ms warm-up is excluded from ten variable samples (median: 39 ms).
+const endpoint = 'wss://ping.intuitive-gaming.com/latency-ws';
 const durations = [32, 40, 36, 60, 34, 38, 42, 30, 44, 50];
-const times = [0, 900, ...durations.flatMap((duration, index) => {
-  const started = 1000 + index * 100;
-  return [started, started + duration];
-})];
-const result = await measureLatency({ endpoint, signal: controller.signal,
-  now: () => times.shift(), pause: async () => {},
-  onSample: values => updates.push(values),
-  fetchRequest: async (url, options) => {
-    requests.push(url);
-    assert.equal(new URL(url).origin, 'https://ping.intuitive-gaming.com');
-    assert.equal(options.cache, 'no-store');
-    assert.equal(options.credentials, 'omit');
-    assert.equal(options.redirect, 'error');
-    return new Response(marker);
-  }
-});
-assert.equal(result, 39, 'Connection warm-up must not inflate the median');
-assert.equal(requests.length, 11);
-assert.equal(new Set(requests).size, 11, 'Each request must bypass cached URLs');
-assert.deepEqual(updates.map(values => values.length), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-assert.deepEqual(updates.at(-1), durations);
+let clock = 0;
 
-for (const badResponse of [() => new Response('Gateway error', { status: 502 }),
-  () => new Response('<html>Hosting default page</html>')]) {
-  let sampleCount = 0;
-  await assert.rejects(measureLatency({ endpoint, signal: controller.signal,
-    fetchRequest: async () => badResponse(), onSample: () => sampleCount++
-  }));
-  assert.equal(sampleCount, 0, 'An error page must never become a ping reading');
+class MockSocket extends EventTarget {
+  constructor({ neverOpen = false, faultAt = 0, fault = 'error', sent = () => {} } = {}) {
+    super();
+    this.count = 0;
+    this.closed = false;
+    this.sent = sent;
+    this.faultAt = faultAt;
+    this.fault = fault;
+    if (!neverOpen) queueMicrotask(() => {
+      if (this.closed) return;
+      clock += 900;
+      this.dispatchEvent(new Event('open'));
+    });
+  }
+  send(value) {
+    assert.match(value, /^ig-ping:[a-f0-9-]{36}$/i);
+    this.sent(value, ++this.count);
+    queueMicrotask(() => {
+      if (this.closed) return;
+      if (this.count === this.faultAt) {
+        if (this.fault === 'timeout') return;
+        if (this.fault === 'mismatch') {
+          this.dispatchEvent(Object.assign(new Event('message'), { data: 'incorrect echo' }));
+        } else this.dispatchEvent(new Event(this.fault));
+        return;
+      }
+      clock += this.count === 1 ? 800 : durations[(this.count - 2) % durations.length];
+      this.dispatchEvent(Object.assign(new Event('message'), { data: value }));
+    });
+  }
+  close() { this.closed = true; }
 }
 
+const controller = new AbortController();
+const messages = [], updates = [];
+let connections = 0, socket;
+const result = await measureLatency({ endpoint, signal: controller.signal,
+  now: () => clock, intervalMs: 0,
+  onSample: values => updates.push(values),
+  createSocket: url => {
+    assert.equal(url, endpoint);
+    connections++;
+    return socket = new MockSocket({ sent: value => messages.push(value) });
+  }
+});
+assert.equal(connections, 1, 'All probes must share one connection');
+assert.equal(result, 39, 'Connection setup and warm-up must not inflate the median');
+assert.equal(messages.length, 11);
+assert.equal(new Set(messages).size, 11, 'Correlate every echo to a unique probe');
+assert.deepEqual(updates.map(values => values.length), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+assert.deepEqual(updates.at(-1), durations);
+assert.equal(socket.closed, true, 'Release the connection when finished');
+
+for (const fault of ['mismatch', 'error', 'close', 'timeout']) {
+  let samples = 0;
+  await assert.rejects(measureLatency({ endpoint, signal: controller.signal,
+    intervalMs: 0, sampleTimeoutMs: 15,
+    createSocket: () => socket = new MockSocket({ faultAt: 3, fault }),
+    onSample: () => samples++
+  }));
+  assert.equal(samples, 1, 'Failed probes must not become valid readings');
+  assert.equal(socket.closed, true);
+}
 await assert.rejects(measureLatency({ endpoint, signal: controller.signal,
-  fetchRequest: async () => { throw new TypeError('Network/CORS error'); }
+  connectTimeoutMs: 15, createSocket: () => socket = new MockSocket({ neverOpen: true })
 }));
+assert.equal(socket.closed, true);
 const aborted = new AbortController();
 aborted.abort();
 await assert.rejects(measureLatency({ endpoint, signal: aborted.signal,
-  fetchRequest: async () => assert.fail('Cancelled tests must not make requests')
+  createSocket: () => assert.fail('Cancelled tests must not open connections')
 }), { name: 'AbortError' });
+const midRun = new AbortController();
+await assert.rejects(measureLatency({ endpoint, signal: midRun.signal, intervalMs: 0,
+  createSocket: () => socket = new MockSocket(), onSample: () => midRun.abort()
+}), { name: 'AbortError' });
+assert.equal(socket.count, 2, 'Aborting after one measured echo must stop new probes');
 
-// Check that the UI clears partial results after a failure, and that rapid
-// clicks cancel an active run instead of starting overlapping request loops.
 const elements = Object.fromEntries(['.ping-button', '.ping-value', '.ping-status']
   .map(selector => [selector, { textContent: '', hidden: true, disabled: false }]));
 let click;
@@ -65,27 +98,22 @@ const panel = { dataset: { endpoint },
   querySelector: selector => elements[selector], querySelectorAll: () => dots };
 globalThis.document = { addEventListener() {} };
 globalThis.window = { addEventListener() {} };
-const originalFetch = globalThis.fetch;
+const originalWebSocket = globalThis.WebSocket;
 try {
   initLatencyTest(panel);
   assert.equal(elements['.ping-button'].hidden, false);
-  let calls = 0;
-  globalThis.fetch = async () => {
-    calls++;
-    if (calls === 7) assert.equal(completed.size, 2, 'Progress must not be full after five samples');
-    return new Response(marker);
+  globalThis.WebSocket = class extends MockSocket {
+    constructor() { super({ sent: (value, count) => {
+      if (count === 7) assert.equal(completed.size, 2, 'Progress must not fill after five echoes');
+    } }); }
   };
   await click();
-  assert.equal(calls, 11);
   assert.equal(panel.dataset.state, 'complete');
   assert.equal(completed.size, 5);
-  assert.equal(elements['.ping-status'].textContent, 'Median of 10 requests');
+  assert.equal(elements['.ping-status'].textContent, 'Median of 10 echoes');
 
-  calls = 0;
-  globalThis.fetch = async () => {
-    calls++;
-    if (calls === 3) throw new TypeError('Offline after first sample');
-    return new Response(marker);
+  globalThis.WebSocket = class extends MockSocket {
+    constructor() { super({ faultAt: 3 }); }
   };
   await click();
   assert.equal(panel.dataset.state, 'error');
@@ -94,21 +122,21 @@ try {
   assert.match(elements['.ping-status'].textContent, /unavailable/);
   assert.equal(elements['.ping-button'].disabled, false);
 
-  calls = 0;
-  globalThis.fetch = (url, options) => new Promise((resolve, reject) => {
-    calls++;
-    options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true });
-  });
+  let opened = 0;
+  globalThis.WebSocket = class extends MockSocket {
+    constructor() { super({ neverOpen: true }); opened++; }
+  };
   const running = click();
   await click();
   await running;
-  assert.equal(calls, 1);
+  assert.equal(opened, 1, 'Rapid clicks must not open overlapping tests');
   assert.equal(panel.dataset.state, 'idle');
   assert.equal(elements['.ping-button'].disabled, false);
   assert.match(elements['.ping-status'].textContent, /stopped/);
 } finally {
-  globalThis.fetch = originalFetch;
+  if (originalWebSocket === undefined) delete globalThis.WebSocket;
+  else globalThis.WebSocket = originalWebSocket;
   delete globalThis.document;
   delete globalThis.window;
 }
-console.log('Passed: warm-up exclusion, live sample updates, median, cache bypass, HTTP/content/network errors, cancellation, and UI recovery. No live probes sent.');
+console.log('Passed: persistent socket, warm-up exclusion, ten echoes, median, progress, wrong echoes, network errors, timeouts, cancellation, and UI recovery. No live probes sent.');

@@ -1,4 +1,3 @@
-const RESPONSE_MARKER = 'intuitive-gaming-latency-v1';
 const SAMPLE_COUNT = 10;
 
 export function median(samples) {
@@ -7,34 +6,74 @@ export function median(samples) {
   return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 }
 
-// Requests go directly from the visitor to the game host. The first request
-// warms up DNS/TLS; only the next ten responses contribute to the estimate.
+// Open one connection, discard its first echo, then time ten tiny messages.
+// Connection/TLS setup and the pauses between samples are never timed.
 export async function measureLatency({ endpoint, signal, onSample = () => {},
-  fetchRequest = fetch, now = () => performance.now(),
-  pause = () => new Promise(resolve => setTimeout(resolve, 150)) }) {
-  const samples = [];
-  for (let index = 0; index <= SAMPLE_COUNT; index++) {
-    signal.throwIfAborted();
-    const url = new URL(endpoint);
-    url.searchParams.set('probe', crypto.randomUUID());
-    const started = now();
-    const response = await fetchRequest(url.href, {
-      method: 'GET', mode: 'cors', credentials: 'omit', cache: 'no-store',
-      redirect: 'error', referrerPolicy: 'no-referrer',
-      signal: AbortSignal.any([signal, AbortSignal.timeout(4000)])
-    });
-    if (!response.ok || (await response.text()).trim() !== RESPONSE_MARKER) {
-      throw new Error('Unexpected latency endpoint response');
+  createSocket = url => new WebSocket(url), now = () => performance.now(),
+  intervalMs = 150, connectTimeoutMs = 5000, sampleTimeoutMs = 4000 }) {
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    let socket, timeout, nextSample, expected, started, finished = false;
+    let replies = 0;
+    const samples = [];
+
+    function finish(error) {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timeout);
+      clearTimeout(nextSample);
+      signal.removeEventListener('abort', aborted);
+      if (socket) {
+        socket.removeEventListener('open', opened);
+        socket.removeEventListener('message', message);
+        socket.removeEventListener('error', failed);
+        socket.removeEventListener('close', closed);
+        try { socket.close(); } catch {}
+      }
+      if (error) reject(error);
+      else resolve(median(samples));
     }
-    const duration = now() - started;
-    signal.throwIfAborted();
-    if (index > 0) {
-      samples.push(duration);
-      onSample([...samples]);
+    function aborted() { finish(signal.reason); }
+    function failed() { finish(new Error('WebSocket connection failed')); }
+    function closed() { finish(new Error('Connection closed before the test finished')); }
+    function sendProbe() {
+      if (signal.aborted) { aborted(); return; }
+      expected = 'ig-ping:' + crypto.randomUUID();
+      timeout = setTimeout(() => finish(new Error('Latency probe timed out')), sampleTimeoutMs);
+      started = now();
+      try { socket.send(expected); } catch (error) { finish(error); }
     }
-    if (index < SAMPLE_COUNT) await pause();
-  }
-  return median(samples);
+    function opened() {
+      clearTimeout(timeout);
+      sendProbe();
+    }
+    function message(event) {
+      const duration = now() - started;
+      if (!expected || event.data !== expected) {
+        finish(new Error('Unexpected latency echo'));
+        return;
+      }
+      clearTimeout(timeout);
+      expected = null;
+      if (replies++ > 0) {
+        samples.push(duration);
+        try { onSample([...samples]); } catch (error) { finish(error); return; }
+      }
+      if (finished) return;
+      if (samples.length === SAMPLE_COUNT) { finish(); return; }
+      nextSample = setTimeout(sendProbe, intervalMs);
+    }
+
+    signal.addEventListener('abort', aborted, { once: true });
+    try {
+      socket = createSocket(endpoint);
+      socket.addEventListener('open', opened);
+      socket.addEventListener('message', message);
+      socket.addEventListener('error', failed);
+      socket.addEventListener('close', closed);
+      timeout = setTimeout(() => finish(new Error('WebSocket connection timed out')), connectTimeoutMs);
+    } catch (error) { finish(error); }
+  });
 }
 
 export function initLatencyTest(panel) {
@@ -69,7 +108,7 @@ export function initLatencyTest(panel) {
         }
       });
       value.textContent = Math.round(result);
-      status.textContent = `Median of ${SAMPLE_COUNT} requests`;
+      status.textContent = `Median of ${SAMPLE_COUNT} echoes`;
       panel.dataset.state = 'complete';
     } catch {
       value.textContent = '—';

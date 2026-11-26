@@ -14,30 +14,82 @@ node scripts/verify-seo.mjs
 
 Tests mock webhook delivery; no Telegram messages are sent. These tests cover the Worker, not PHP. The webhost needs PHP 8 with cURL.
 
-The homepage's **Test ping** button measures browser round-trip latency directly
-to `https://ping.intuitive-gaming.com/latency`. It warms up the connection, then
-shows the median of ten requests, updating as each response arrives. This is an
-HTTPS estimate; in-game UDP/ICMP latency can differ. It never substitutes website
-or Cloudflare response times for the game host's latency.
+The homepage's **Test ping** button opens one WebSocket connection directly to
+`wss://ping.intuitive-gaming.com/latency-ws`. It excludes connection/TLS setup
+and a warm-up echo, then shows the median of ten small echoed messages, updating
+as each reply arrives. This measures browser-to-server WebSocket round-trip time;
+in-game UDP/ICMP measurements can differ. No probes run until a visitor clicks.
 
-One-time latency endpoint setup on the same server (`144.76.41.252`):
+The small Node.js service is in `services/latency/`, outside `public/`. It binds
+only to `127.0.0.1:3011`; Nginx terminates HTTPS and forwards WebSocket traffic.
+It immediately echoes bounded text messages, allows the production website
+origins, and limits message size, message count, and connection lifetime. It has
+one pinned dependency (`ws`) and requires Node.js 20 or newer. The PHP forms and
+the main website's Nginx configuration need no changes.
 
-1. Add a DNS **A** record for `ping` pointing to `144.76.41.252`, with Cloudflare
-   proxy **off / DNS only**. Do not change the main website's DNS records.
-2. Add `ping.intuitive-gaming.com` as an HTTPS site in the hosting panel and issue
-   a valid TLS certificate for it. It must accept direct visitor connections.
-3. Insert the contents of `deploy/latency-location.conf` inside that hostname's
-   HTTPS Nginx `server` block. Preserve the panel's other settings. Validate the
-   configuration and reload using the hosting panel.
-4. Check `curl -i https://ping.intuitive-gaming.com/latency`: expect HTTP 200,
-   the body `intuitive-gaming-latency-v1`, `Access-Control-Allow-Origin: *`, and
-   `Cache-Control: no-store, max-age=0`. Then test the homepage button.
+One-time WebSocket setup on the same server (`144.76.41.252`):
 
-Deploying `public/` alone does not create this hostname or Nginx endpoint. Until
-that setup is complete the button reports that the test is unavailable. No
-network probes run until a visitor clicks the button. Check the sampler with
-`node scripts/verify-latency.mjs`; these tests mock requests and send no traffic
-to the live server.
+1. Keep the existing DNS **A** record `ping` -> `144.76.41.252`, Cloudflare proxy
+   **off / DNS only**, and the existing `ping.intuitive-gaming.com` HTTPS site
+   and valid TLS certificate. New installations must create these first.
+2. Commit and push the prepared source changes from the development machine.
+   On the webhost, as the `intuitive-gaming` SSH user, install and start the
+   service using the site's Node.js environment:
+
+   ```sh
+   cd ~/htdocs/vscode-ai-intuitive-gaming
+   git pull --ff-only
+   npm ci --omit=dev --ignore-scripts --prefix services/latency
+   npm install --global pm2
+   pm2 start services/latency/server.mjs --name intuitive-latency --time --max-memory-restart 100M
+   pm2 save
+   curl http://127.0.0.1:3011/health
+   ```
+
+   Expect `intuitive-gaming-websocket-v1`. If PM2 is already installed, reuse it.
+   To restore the service after a reboot, run `pm2 startup` as this SSH user and
+   have a server administrator run the exact privileged command PM2 prints,
+   then run `pm2 save` again. Use `pm2 status` to check its state and
+   `pm2 logs intuitive-latency --lines 30 --nostream` to inspect startup errors.
+
+3. In CloudPanel, edit the Vhost for **ping.intuitive-gaming.com**. Add the
+   contents of `deploy/latency-websocket-location.conf` inside the existing HTTPS
+   `server` block whose `server_name` is `ping.intuitive-gaming.com`. Keep its
+   certificate and the old `/latency` HTTP location. Save through the panel so
+   it validates and reloads Nginx. Port 3011 is only for the local proxy; no
+   public firewall port needs opening.
+4. Before deploying the updated homepage, verify the public WebSocket route:
+
+   ```sh
+   node services/latency/check.mjs
+   ```
+
+   Expect `Verified ten WebSocket echoes through wss://ping.intuitive-gaming.com/latency-ws`.
+   This checks the route from the server; it does not measure visitor latency.
+5. Copy the updated website into the established live document root:
+
+   ```sh
+   rsync -av public/ ~/htdocs/www.intuitive-gaming.com/
+   ```
+
+   Refresh the homepage and click **Test ping**. The final label is
+   `Median of 10 echoes`. The script URL is versioned to bypass older cached JS.
+
+For later service updates, pull, run `npm ci --omit=dev --ignore-scripts --prefix
+services/latency`, then `pm2 restart intuitive-latency`. The existing Nginx config
+and certificate remain in place. `deploy/latency-location.conf` retains the old
+HTTP endpoint for rollback; it is no longer used by the updated button.
+
+Checks for this feature:
+
+```sh
+node scripts/verify-latency.mjs
+npm ci --ignore-scripts --prefix services/latency
+npm test --prefix services/latency
+```
+
+The browser sampler tests mock sockets. The service integration tests use only
+local loopback connections and verify the real handshake, echoes, and limits.
 
 Pull updates before editing:
 
