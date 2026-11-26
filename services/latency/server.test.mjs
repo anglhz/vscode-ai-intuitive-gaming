@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import WebSocket from 'ws';
-import { createLatencyServer } from './server.mjs';
+import { createLatencyServer } from './echo-server.mjs';
 import { measureLatency } from '../../public/latency.js';
 
 const origin = 'https://intuitive-gaming.com';

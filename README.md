@@ -51,6 +51,9 @@ One-time WebSocket setup on the same server (`144.76.41.252`):
    have a server administrator run the exact privileged command PM2 prints,
    then run `pm2 save` again. Use `pm2 status` to check its state and
    `pm2 logs intuitive-latency --lines 30 --nostream` to inspect startup errors.
+   Verify `/health` even when PM2 reports `online`: process status alone does
+   not establish that the listener has started. `server.mjs` starts the service
+   when imported by PM2; the reusable factory lives in `echo-server.mjs`.
 
 3. In CloudPanel, edit the Vhost for **ping.intuitive-gaming.com**. Add the
    contents of `deploy/latency-websocket-location.conf` inside the existing HTTPS
@@ -90,6 +93,8 @@ npm test --prefix services/latency
 
 The browser sampler tests mock sockets. The service integration tests use only
 local loopback connections and verify the real handshake, echoes, and limits.
+The startup regression test launches the production entrypoint through an
+importing wrapper, matching PM2's startup behavior, and checks `/health`.
 
 Pull updates before editing:
 
