@@ -20,29 +20,3 @@ document.querySelector('#server-form').addEventListener('submit',e=>{e.preventDe
 updateQuote();
 }
 document.querySelector('#year').textContent=new Date().getFullYear();
-
-const copyPing = document.querySelector('#copy-ping');
-if (copyPing) {
-  const command = document.querySelector('#ping-command');
-  const status = document.querySelector('#ping-copy-status');
-  copyPing.hidden = false;
-  copyPing.addEventListener('click', async () => {
-    copyPing.disabled = true;
-    status.textContent = '';
-    try {
-      await navigator.clipboard.writeText(command.textContent);
-      status.textContent = 'Command copied. Paste it into Command Prompt or Terminal and press Enter.';
-    } catch {
-      const selection = window.getSelection();
-      if (selection) {
-        const range = document.createRange();
-        range.selectNodeContents(command);
-        selection.removeAllRanges();
-        selection.addRange(range);
-      }
-      status.textContent = 'Select and copy the command above, then paste it into Command Prompt or Terminal.';
-    } finally {
-      copyPing.disabled = false;
-    }
-  });
-}

@@ -14,6 +14,31 @@ node scripts/verify-seo.mjs
 
 Tests mock webhook delivery; no Telegram messages are sent. These tests cover the Worker, not PHP. The webhost needs PHP 8 with cURL.
 
+The homepage's **Test ping** button measures browser round-trip latency directly
+to `https://ping.intuitive-gaming.com/latency`. It warms up the connection, then
+shows the median of five requests, updating as each response arrives. This is an
+HTTPS estimate; in-game UDP/ICMP latency can differ. It never substitutes website
+or Cloudflare response times for the game host's latency.
+
+One-time latency endpoint setup on the same server (`144.76.41.252`):
+
+1. Add a DNS **A** record for `ping` pointing to `144.76.41.252`, with Cloudflare
+   proxy **off / DNS only**. Do not change the main website's DNS records.
+2. Add `ping.intuitive-gaming.com` as an HTTPS site in the hosting panel and issue
+   a valid TLS certificate for it. It must accept direct visitor connections.
+3. Insert the contents of `deploy/latency-location.conf` inside that hostname's
+   HTTPS Nginx `server` block. Preserve the panel's other settings. Validate the
+   configuration and reload using the hosting panel.
+4. Check `curl -i https://ping.intuitive-gaming.com/latency`: expect HTTP 200,
+   the body `intuitive-gaming-latency-v1`, `Access-Control-Allow-Origin: *`, and
+   `Cache-Control: no-store, max-age=0`. Then test the homepage button.
+
+Deploying `public/` alone does not create this hostname or Nginx endpoint. Until
+that setup is complete the button reports that the test is unavailable. No
+network probes run until a visitor clicks the button. Check the sampler with
+`node scripts/verify-latency.mjs`; these tests mock requests and send no traffic
+to the live server.
+
 Pull updates before editing:
 
 ```sh
