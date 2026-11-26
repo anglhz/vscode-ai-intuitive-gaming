@@ -8,8 +8,12 @@ const marker = 'intuitive-gaming-latency-v1\n';
 const endpoint = 'https://ping.intuitive-gaming.com/latency';
 const controller = new AbortController();
 const requests = [], updates = [];
-// The warm-up takes 900 ms; recorded samples are 32, 40, 36, 60, and 34 ms.
-const times = [0, 900, 1000, 1032, 1100, 1140, 1200, 1236, 1300, 1360, 1400, 1434];
+// The 900 ms warm-up is excluded from ten variable samples (median: 39 ms).
+const durations = [32, 40, 36, 60, 34, 38, 42, 30, 44, 50];
+const times = [0, 900, ...durations.flatMap((duration, index) => {
+  const started = 1000 + index * 100;
+  return [started, started + duration];
+})];
 const result = await measureLatency({ endpoint, signal: controller.signal,
   now: () => times.shift(), pause: async () => {},
   onSample: values => updates.push(values),
@@ -22,11 +26,11 @@ const result = await measureLatency({ endpoint, signal: controller.signal,
     return new Response(marker);
   }
 });
-assert.equal(result, 36, 'Connection warm-up must not inflate the median');
-assert.equal(requests.length, 6);
-assert.equal(new Set(requests).size, 6, 'Each request must bypass cached URLs');
-assert.deepEqual(updates.map(values => values.length), [1, 2, 3, 4, 5]);
-assert.deepEqual(updates.at(-1), [32, 40, 36, 60, 34]);
+assert.equal(result, 39, 'Connection warm-up must not inflate the median');
+assert.equal(requests.length, 11);
+assert.equal(new Set(requests).size, 11, 'Each request must bypass cached URLs');
+assert.deepEqual(updates.map(values => values.length), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+assert.deepEqual(updates.at(-1), durations);
 
 for (const badResponse of [() => new Response('Gateway error', { status: 502 }),
   () => new Response('<html>Hosting default page</html>')]) {
@@ -66,6 +70,18 @@ try {
   initLatencyTest(panel);
   assert.equal(elements['.ping-button'].hidden, false);
   let calls = 0;
+  globalThis.fetch = async () => {
+    calls++;
+    if (calls === 7) assert.equal(completed.size, 2, 'Progress must not be full after five samples');
+    return new Response(marker);
+  };
+  await click();
+  assert.equal(calls, 11);
+  assert.equal(panel.dataset.state, 'complete');
+  assert.equal(completed.size, 5);
+  assert.equal(elements['.ping-status'].textContent, 'Median of 10 requests');
+
+  calls = 0;
   globalThis.fetch = async () => {
     calls++;
     if (calls === 3) throw new TypeError('Offline after first sample');

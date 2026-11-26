@@ -1,5 +1,5 @@
 const RESPONSE_MARKER = 'intuitive-gaming-latency-v1';
-const SAMPLE_COUNT = 5;
+const SAMPLE_COUNT = 10;
 
 export function median(samples) {
   const sorted = [...samples].sort((a, b) => a - b);
@@ -8,7 +8,7 @@ export function median(samples) {
 }
 
 // Requests go directly from the visitor to the game host. The first request
-// warms up DNS/TLS; only the next five responses contribute to the estimate.
+// warms up DNS/TLS; only the next ten responses contribute to the estimate.
 export async function measureLatency({ endpoint, signal, onSample = () => {},
   fetchRequest = fetch, now = () => performance.now(),
   pause = () => new Promise(resolve => setTimeout(resolve, 150)) }) {
@@ -63,12 +63,13 @@ export function initLatencyTest(panel) {
         endpoint: panel.dataset.endpoint, signal: controller.signal,
         onSample(samples) {
           value.textContent = Math.round(median(samples));
-          dots.forEach((dot, index) => dot.classList.toggle('complete', index < samples.length));
+          const completedDots = Math.floor(samples.length / SAMPLE_COUNT * dots.length);
+          dots.forEach((dot, index) => dot.classList.toggle('complete', index < completedDots));
           status.textContent = `Testing · ${samples.length} of ${SAMPLE_COUNT}`;
         }
       });
       value.textContent = Math.round(result);
-      status.textContent = 'Median of 5 requests';
+      status.textContent = `Median of ${SAMPLE_COUNT} requests`;
       panel.dataset.state = 'complete';
     } catch {
       value.textContent = '—';

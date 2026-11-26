@@ -16,7 +16,7 @@ Tests mock webhook delivery; no Telegram messages are sent. These tests cover th
 
 The homepage's **Test ping** button measures browser round-trip latency directly
 to `https://ping.intuitive-gaming.com/latency`. It warms up the connection, then
-shows the median of five requests, updating as each response arrives. This is an
+shows the median of ten requests, updating as each response arrives. This is an
 HTTPS estimate; in-game UDP/ICMP latency can differ. It never substitutes website
 or Cloudflare response times for the game host's latency.
 
