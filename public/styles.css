@@ -34,6 +34,14 @@
 
 .contact-email{padding-top:16px}.contact-email>span{display:block;font-size:14px;color:#91a6c4;margin-bottom:7px}.contact-email>a{font-size:18px;font-weight:500;color:#bad4ff;overflow-wrap:anywhere}.contact-email>a:hover{color:#fff;text-decoration:underline;text-underline-offset:4px}
 
+/* Local connection test instructions. */
+.connection-test{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:40px;align-items:start;padding:32px;margin-bottom:55px;border:1px solid #548de449;border-radius:24px;background:radial-gradient(ellipse at top left,#284c8933,transparent 70%),#111724}
+.connection-test .eyebrow{margin-bottom:12px}.connection-test h2{font-size:30px;letter-spacing:-1px;margin-bottom:16px}.connection-test p{font-size:15px;margin-bottom:0}.connection-test .connection-address{margin-top:18px;color:#c1d4f2}.connection-test code{font-family:Consolas,Monaco,monospace}
+.ping-command-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}.ping-command-row pre{flex:1;min-width:0;margin:0;padding:16px;background:#080d17;border:1px solid var(--line);border-radius:12px;font-size:16px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;user-select:all}.ping-command-row button{flex-shrink:0}.ping-command-row button[hidden]{display:none}
+.connection-test .ping-instructions{font-size:14px;line-height:1.8}.connection-test .ping-note{font-size:13px;margin-top:12px}.connection-test .ping-copy-status{font-size:13px;color:#bad4ff}.ping-copy-status:empty{display:none}
+@media(max-width:850px){.connection-test{grid-template-columns:1fr;gap:24px;margin-bottom:40px}}
+@media(max-width:540px){.connection-test{padding:25px 20px;border-radius:21px}.connection-test h2{font-size:26px}.ping-command-row{flex-direction:column;align-items:stretch}.ping-command-row pre{flex:auto}}
+
 /* Game-specific artwork. Preserve the complete title at every viewport. */
 .game-banner{margin:0 0 40px;border:1px solid #548de449;border-radius:26px;overflow:hidden;background:#080b12;box-shadow:0 18px 55px #0004}
 .game-banner img{display:block;width:100%;height:auto}
