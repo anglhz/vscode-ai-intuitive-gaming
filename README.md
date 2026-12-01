@@ -14,6 +14,10 @@ node scripts/verify-seo.mjs
 
 Tests mock webhook delivery; no Telegram messages are sent. These tests cover the Worker, not PHP. The webhost needs PHP 8 with cURL.
 
+For [manual Stripe invoicing](docs/stripe-invoicing.md), keep the existing n8n
+Telegram notification flow. After reviewing an order, create and email its
+invoice from Stripe. This process needs no Stripe API key or website integration.
+
 The homepage's **Test ping** button opens one WebSocket connection directly to
 `wss://ping.intuitive-gaming.com/latency-ws`. It excludes connection/TLS setup
 and a warm-up echo, then shows the median of ten small echoed messages, updating
