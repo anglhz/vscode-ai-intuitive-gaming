@@ -14,10 +14,12 @@ function clean($value, int $max = 2000): string {
     return function_exists('mb_substr') ? mb_substr($value, 0, $max, 'UTF-8') : substr($value, 0, $max);
 }
 require __DIR__ . '/billing.php';
-$billing = billing_config();
-$billingMode = $billing['enabled'] ? 'automatic_monthly' : 'manual';
+$billing = ['enabled' => false, 'due_days' => 7];
+$billingMode = 'manual';
 $billingSetupError = false;
 try {
+    $billing = billing_config();
+    $billingMode = $billing['enabled'] ? 'automatic_monthly' : 'manual';
     if ($billing['enabled']) {
         billing_validate_config($billing);
         $billingStore = new BillingStore($billing['storage'], $billing['mode']);

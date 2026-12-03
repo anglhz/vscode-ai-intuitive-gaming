@@ -64,7 +64,15 @@ The Worker build excludes PHP source files from its public assets.
 
 ## 3. Add the webhook endpoint and private configuration
 
-In Stripe **Workbench / Developers → Webhooks**, add a snapshot event destination:
+The sandbox endpoint has already been created and verified through the connected
+Stripe account: `we_1Uifj1DOlGS7scpUvWwp7muX` (eight events, API version
+`2026-11-18.endive`). Select this existing destination in the sandbox rather than
+creating a second one. Its signing secret still needs to be configured privately
+on the webhost. The public route reaches PHP; event signature processing and
+delivery have not yet been verified with the host's configuration.
+
+For a new environment (including live mode), use Stripe **Workbench / Developers
+→ Webhooks** to add a snapshot event destination with the following configuration:
 
 ```text
 https://intuitive-gaming.com/api/stripe-webhook
@@ -103,25 +111,53 @@ Use directory permissions `0700`. Copy
 to `0600`, and replace the key/signing-secret placeholders privately. Keep
 `IG_BILLING_ENABLED=0` until the configuration and cron are ready.
 
-The same values must be provided to the site's **PHP-FPM pool**. A server
-administrator can add the following pool entries, using the actual private
-values for the placeholders, and reload that site's PHP-FPM service:
+The website and CLI worker now read this **same private file directly** at:
 
-```ini
-env[IG_BILLING_ENABLED] = 0
-env[IG_STRIPE_MODE] = test
-env[IG_STRIPE_SECRET_KEY] = REPLACE_PRIVATELY
-env[IG_STRIPE_PRICE_ID] = price_1UiJrmDOlGS7scpUrG5QwpH5
-env[IG_STRIPE_WEBHOOK_SECRET] = REPLACE_PRIVATELY
-env[IG_BILLING_STORAGE_DIR] = /home/intuitive-gaming/.local/share/intuitive-billing
-env[IG_INVOICE_DUE_DAYS] = 7
+```text
+/home/intuitive-gaming/.config/intuitive-gaming/billing.env
 ```
 
-These are **PHP-FPM pool environment entries**, not Nginx directives or ordinary
-`php.ini` settings. Keep the pool file private and preserve these entries when
-the hosting panel regenerates its configuration. Exporting variables only in an
-SSH shell does not configure PHP-FPM. The application does not automatically
-load `.env` files; the cron wrapper explicitly sources its private file.
+No PHP-FPM pool edits, root SSH access or `sudo` commands are needed for this
+method. The CloudPanel site user can maintain the file. Deploy the updated
+`public/api/billing.php` and `public/api/forms.php` before using this setup.
+PHP-FPM and cron must run as that site user so they can read its `0600` file.
+
+Include all seven settings from the example. Values can be unquoted or enclosed
+in single/double quotes; comments belong on their own `#` lines. The file is read
+as literal data. It does not execute shell commands, expand variables or accept
+duplicate/unknown settings. Both web requests and the worker pick up edits on
+their next run. Keep the file outside the public directory and use permissions
+`0600`. Invalid files make ordering unavailable instead of using other settings.
+
+The private file takes precedence over environment variables. If the default
+file is absent, existing environment-only deployments still work. Other hosts
+can select a different absolute private file with `IG_BILLING_CONFIG_FILE`, or
+set that variable to an empty string to use only process environment variables.
+An explicitly selected file must exist. Do not put secret values in CloudPanel's
+PHP INI settings or the Nginx editor; the private file is sufficient.
+
+After deploying the updated PHP files, verify direct file loading in SSH
+without sourcing it into the shell:
+
+```sh
+/usr/bin/php -r '
+try {
+    require "/home/intuitive-gaming/htdocs/www.intuitive-gaming.com/api/billing.php";
+    $config = billing_config();
+    billing_validate_config($config);
+    $store = new BillingStore($config["storage"], $config["mode"]);
+    $worker = new StripeOrderWorker($store, $config);
+    $worker->checkPrice($config["price"]);
+    echo "Verified: ".$config["mode"]." mode, EUR 0.30/slot/month.\n";
+} catch (Throwable $e) {
+    fwrite(STDERR, "Billing check failed: ".$e->getMessage()."\n");
+    exit(1);
+}
+'
+```
+
+With `IG_BILLING_ENABLED=0`, this checks credentials, storage and pricing while
+ordering remains in manual mode. It creates no customer, subscription or invoice.
 
 | Setting | Meaning |
 | --- | --- |
@@ -162,8 +198,8 @@ Add this cron job for the same site user (adjust paths if different):
 * * * * * /home/intuitive-gaming/.config/intuitive-gaming/run-billing.sh >> /home/intuitive-gaming/.local/state/intuitive-gaming/billing.log 2>&1
 ```
 
-Enable `IG_BILLING_ENABLED=1` in **both** the private cron env file and PHP-FPM
-pool; reload PHP-FPM. Then:
+After the updated PHP files and worker are deployed and cron is ready, set
+`IG_BILLING_ENABLED=1` in the **one private billing.env file**. Then:
 
 1. Open `/api/forms?configuration=1`. It should show `automatic_monthly`,
    `due_days: 7` and `environment: test`. It never exposes credentials.
@@ -194,8 +230,8 @@ an address you control during a controlled live test before opening live orders.
 2. In the intended live account, create an active **EUR 0.30 monthly recurring
    price** and a restricted **live** API key. Sandbox price IDs cannot be used live.
 3. Add the same live webhook destination and events, and copy its own signing
-   secret. Update **both PHP-FPM and cron** with the matching live key, price,
-   signing secret and `IG_STRIPE_MODE=live`. Keep mode-specific records intact.
+   secret. Update the private billing.env file with the matching live key,
+   price, signing secret and `IG_STRIPE_MODE=live`. Keep mode-specific records intact.
 4. In Stripe **Settings → Billing → Subscriptions and emails**, enable
    **Send finalized invoices to customers**. This is required for automatically
    emailed monthly renewals. Review reminders, unpaid-subscription handling and
@@ -246,7 +282,7 @@ language does not control these customer preferences.
   next renewal. Canceling a subscription does not automatically void an invoice
   already issued; review any open invoice separately. Provisioning, suspension,
   refunds and customer support remain manual.
-- To stop new automatic orders, disable `IG_BILLING_ENABLED` in PHP-FPM and cron.
+- To stop new automatic orders, set `IG_BILLING_ENABLED=0` in the private file.
   Existing Stripe subscriptions continue renewing until you cancel/pause them
   in Stripe. Keep the signed webhook endpoint configured to receive updates;
   queued events wait until the worker is re-enabled.

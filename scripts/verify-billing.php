@@ -72,7 +72,42 @@ function event(BillingStore $store, array $config, string $id, string $type, arr
     $timestamp ??= time();$body = json_encode(['id' => $id, 'type' => $type, 'livemode' => $live, 'data' => ['object' => $object]], JSON_THROW_ON_ERROR);
     return billing_accept_event($store, $config, $body, 't=' . $timestamp . ',v1=' . hash_hmac('sha256', $timestamp . '.' . $body, $config['webhook_secret']));
 }
+function verify_private_config(string $root, array $config): void {
+    $path = $root . '/billing.env';
+    $settings = ['IG_BILLING_ENABLED' => '0', 'IG_STRIPE_MODE' => 'test', 'IG_STRIPE_SECRET_KEY' => $config['key'],
+        'IG_STRIPE_PRICE_ID' => $config['price'], 'IG_STRIPE_WEBHOOK_SECRET' => $config['webhook_secret'],
+        'IG_BILLING_STORAGE_DIR' => $root, 'IG_INVOICE_DUE_DAYS' => '7'];
+    $contents = "# Private configuration\n";
+    foreach ($settings as $name => $value) $contents .= $name . "='" . $value . "'\n";
+    file_put_contents($path, $contents);chmod($path, 0600);
+    $previousPath = getenv('IG_BILLING_CONFIG_FILE');$previousPrice = getenv('IG_STRIPE_PRICE_ID');
+    try {
+        putenv('IG_BILLING_CONFIG_FILE=' . $path);putenv('IG_STRIPE_PRICE_ID=price_envconflict');
+        $loaded = billing_config();
+        expect($loaded['enabled'] === false && $loaded['key'] === $config['key'] && $loaded['price'] === $config['price'], 'One private file must be authoritative over conflicting environment values.');
+        billing_validate_config($loaded);
+        expect(getenv('IG_STRIPE_SECRET_KEY') !== $config['key'], 'File secrets must not be copied into process environment.');
+        file_put_contents($path, str_replace("IG_BILLING_ENABLED='0'", 'IG_BILLING_ENABLED=1', $contents));
+        expect(billing_config()['enabled'], 'An updated private file must be picked up without restarting PHP.');
+        foreach ([$contents . 'IG_BILLING_ENABLED=1', str_replace("IG_INVOICE_DUE_DAYS='7'", '', $contents),
+            str_replace("IG_STRIPE_SECRET_KEY='" . $config['key'] . "'", "IG_STRIPE_SECRET_KEY='incomplete", $contents), $contents . 'echo forbidden'] as $invalid) {
+            file_put_contents($path, $invalid);rejects(fn() => billing_config(), 503);
+        }
+        $literal = '$(printf never_execute)';
+        file_put_contents($path, str_replace($config['key'], $literal, $contents));
+        expect(billing_config()['key'] === $literal, 'Values must be read as literal data, with no shell execution.');
+        file_put_contents($path, $contents);
+        if (PHP_OS_FAMILY !== 'Windows') { chmod($path, 0644);clearstatcache(true, $path);rejects(fn() => billing_config(), 503);chmod($path, 0600);clearstatcache(true, $path); }
+        rejects(fn() => billing_private_environment($root . '/missing.env', true), 503);
+        rejects(fn() => billing_private_environment('relative.env'), 503);
+        rejects(fn() => billing_private_environment(dirname(__DIR__) . '/public/countries.json'), 503);
+    } finally {
+        putenv($previousPath === false ? 'IG_BILLING_CONFIG_FILE' : 'IG_BILLING_CONFIG_FILE=' . $previousPath);
+        putenv($previousPrice === false ? 'IG_STRIPE_PRICE_ID' : 'IG_STRIPE_PRICE_ID=' . $previousPrice);
+    }
+}
 try {
+    verify_private_config($testRoot, $config);
     billing_validate_config($config);
     rejects(fn() => billing_validate_config(array_replace($config, ['mode' => 'live'])), 503);
     expect(count(billing_countries()) === 249 && billing_countries()['SE'] === 'Sweden', 'Billing countries must use ISO codes.');

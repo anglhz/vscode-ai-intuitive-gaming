@@ -20,6 +20,9 @@ monthly subscription and emailed invoice. n8n remains notification-only. This is
 disabled until private Stripe credentials, durable storage, the signed webhook
 and cron are configured on the existing webhost. The Worker preview retains
 manual invoicing. GitHub push alone does not activate or deploy billing.
+The PHP website and worker read the same private
+`/home/intuitive-gaming/.config/intuitive-gaming/billing.env` file; PHP-FPM pool
+edits and administrator SSH access are not required for this setup.
 
 The homepage's **Test ping** button opens one WebSocket connection directly to
 `wss://ping.intuitive-gaming.com/latency-ws`. It excludes connection/TLS setup

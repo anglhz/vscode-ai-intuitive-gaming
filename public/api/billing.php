@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-// Shared by the HTTP handlers and the CLI queue worker. Secrets stay in the host environment.
+// Shared by HTTP and CLI. Secrets live in a private file or the host environment.
 if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
     http_response_code(404);
     exit;
@@ -16,15 +16,67 @@ class BillingException extends RuntimeException {
 }
 class BillingReconciliationRequired extends BillingException {}
 
+const BILLING_ENV_NAMES = ['IG_BILLING_ENABLED', 'IG_STRIPE_MODE', 'IG_STRIPE_SECRET_KEY',
+    'IG_STRIPE_PRICE_ID', 'IG_STRIPE_WEBHOOK_SECRET', 'IG_BILLING_STORAGE_DIR', 'IG_INVOICE_DUE_DAYS'];
+
+function billing_private_environment(string $path, bool $required = false): array {
+    if ($path === '') return []; // Explicit opt-out for environment-only deployments and tests.
+    if (!preg_match('~^(?:[A-Za-z]:[\\\\/]|/)~', $path)) throw new BillingException('Billing configuration needs an absolute private path.');
+    if (!file_exists($path) && !is_link($path)) {
+        if ($required) throw new BillingException('Private billing configuration is unavailable.');
+        return [];
+    }
+    $real = realpath($path);
+    $public = realpath(dirname(__DIR__));
+    $normalize = static fn(string $value): string => strtolower(str_replace('\\', '/', $value));
+    if ($real === false || $public === false || !is_file($real) || is_link($path)
+        || str_starts_with($normalize($real), $normalize($public) . '/')) {
+        throw new BillingException('Billing configuration must be a private file outside the document root.');
+    }
+    if (PHP_OS_FAMILY !== 'Windows' && ((fileperms($real) & 0077) !== 0)) {
+        throw new BillingException('Private billing configuration requires owner-only permissions (0600).');
+    }
+    $contents = @file_get_contents($real, false, null, 0, 16385);
+    if ($contents === false || strlen($contents) > 16384) throw new BillingException('Private billing configuration is unreadable or too large.');
+    $values = [];
+    foreach (explode("\n", $contents) as $line) {
+        $line = trim($line);
+        if ($line === '' || str_starts_with($line, '#')) continue;
+        if (!preg_match('/^([A-Z_]+)\s*=\s*(.*)$/D', $line, $match)
+            || !in_array($match[1], BILLING_ENV_NAMES, true) || array_key_exists($match[1], $values)) {
+            throw new BillingException('Private billing configuration contains an invalid or duplicate setting.');
+        }
+        $value = trim($match[2]);
+        if ($value !== '' && ($value[0] === "'" || $value[0] === '"')) {
+            if (strlen($value) < 2 || substr($value, -1) !== $value[0]) throw new BillingException('Private billing configuration contains an incomplete quoted value.');
+            $value = substr($value, 1, -1);
+        }
+        if (preg_match('/[\x00-\x1f\x7f]/', $value)) throw new BillingException('Private billing configuration contains an invalid value.');
+        $values[$match[1]] = $value; // Literal data: no shell execution, interpolation or putenv().
+    }
+    if (count($values) !== count(BILLING_ENV_NAMES) || !in_array($values['IG_BILLING_ENABLED'] ?? '', ['0', '1'], true)) {
+        throw new BillingException('Private billing configuration must include all seven settings.');
+    }
+    return $values;
+}
+
 function billing_config(): array {
+    // This default matches the established CloudPanel site user. Other hosts can override it.
+    $path = getenv('IG_BILLING_CONFIG_FILE');
+    $values = billing_private_environment($path === false ? '/home/intuitive-gaming/.config/intuitive-gaming/billing.env' : $path, $path !== false && $path !== '');
+    $read = static function (string $name, string $default = '') use ($values): string {
+        if (array_key_exists($name, $values)) return $values[$name];
+        $value = getenv($name);
+        return $value === false || $value === '' ? $default : $value;
+    };
     return [
-        'enabled' => getenv('IG_BILLING_ENABLED') === '1',
-        'mode' => getenv('IG_STRIPE_MODE') ?: 'test',
-        'key' => getenv('IG_STRIPE_SECRET_KEY') ?: '',
-        'price' => getenv('IG_STRIPE_PRICE_ID') ?: '',
-        'webhook_secret' => getenv('IG_STRIPE_WEBHOOK_SECRET') ?: '',
-        'storage' => getenv('IG_BILLING_STORAGE_DIR') ?: '',
-        'due_days' => (int)(getenv('IG_INVOICE_DUE_DAYS') ?: 7),
+        'enabled' => $read('IG_BILLING_ENABLED') === '1',
+        'mode' => $read('IG_STRIPE_MODE', 'test'),
+        'key' => $read('IG_STRIPE_SECRET_KEY'),
+        'price' => $read('IG_STRIPE_PRICE_ID'),
+        'webhook_secret' => $read('IG_STRIPE_WEBHOOK_SECRET'),
+        'storage' => $read('IG_BILLING_STORAGE_DIR'),
+        'due_days' => (int)$read('IG_INVOICE_DUE_DAYS', '7'),
     ];
 }
 

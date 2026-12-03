@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {spawn,spawnSync} from 'node:child_process';
 import {existsSync} from 'node:fs';
-import {mkdtemp,readFile,readdir,rm} from 'node:fs/promises';
+import {mkdtemp,readFile,readdir,rm,writeFile,chmod} from 'node:fs/promises';
 import path from 'node:path';
 import {tmpdir} from 'node:os';
 import {once} from 'node:events';
@@ -20,7 +20,7 @@ const unit=spawnSync(php,['-n','scripts/verify-billing.php'],{encoding:'utf8'});
 const storage=await mkdtemp(path.join(tmpdir(),'ig-billing-http-'));
 const probe=createServer();probe.listen(0,'127.0.0.1');await once(probe,'listening');const port=probe.address().port;await new Promise(r=>probe.close(r));
 const url='http://127.0.0.1:'+port;
-const config={IG_BILLING_ENABLED:'1',IG_STRIPE_MODE:'test',IG_STRIPE_SECRET_KEY:'rk_test_fictional',IG_STRIPE_PRICE_ID:'price_fictional',IG_STRIPE_WEBHOOK_SECRET:'whsec_fictional',IG_BILLING_STORAGE_DIR:storage,IG_INVOICE_DUE_DAYS:'7'};
+const config={IG_BILLING_CONFIG_FILE:'',IG_BILLING_ENABLED:'1',IG_STRIPE_MODE:'test',IG_STRIPE_SECRET_KEY:'rk_test_fictional',IG_STRIPE_PRICE_ID:'price_fictional',IG_STRIPE_WEBHOOK_SECRET:'whsec_fictional',IG_BILLING_STORAGE_DIR:storage,IG_INVOICE_DUE_DAYS:'7'};
 let server,output='';
 async function start(env){
  output='';server=spawn(php,['-n','-S','127.0.0.1:'+port,'-t','public','scripts/billing-test-router.php'],{env:{...process.env,...env},stdio:['ignore','ignore','pipe']});server.stderr.on('data',data=>{output+=data;});
@@ -50,5 +50,24 @@ try{
  response=await fetch(url+'/api/forms?configuration=1');assert.equal(response.status,503);assert.ok(!(await response.text()).includes('whsec_'),'Configuration errors must not expose secrets');
  await stop();await start({...config,IG_BILLING_ENABLED:'0'});
  assert.equal((await (await fetch(url+'/api/forms?configuration=1')).json()).billing_mode,'manual');assert.equal((await post(order)).status,409,'Automatic consent must not silently fall back to manual');
+ await stop();
+ const privateFile=path.join(storage,'billing.env');
+ const fileSettings={...config,IG_STRIPE_PRICE_ID:'price_file',IG_STRIPE_SECRET_KEY:'rk_test_fromfile',IG_STRIPE_WEBHOOK_SECRET:'whsec_fromfile',IG_INVOICE_DUE_DAYS:'9'};delete fileSettings.IG_BILLING_CONFIG_FILE;
+ const privateContents=Object.entries(fileSettings).map(([name,value],i)=>name+'='+(i%2===0?'"'+value+'"':"'"+value+"'")).join('\n')+'\n';
+ await writeFile(privateFile,privateContents,{mode:0o600});await chmod(privateFile,0o600);
+ await start({...config,IG_BILLING_CONFIG_FILE:privateFile,IG_BILLING_ENABLED:'0'});
+ assert.deepEqual(await (await fetch(url+'/api/forms?configuration=1')).json(),{billing_mode:'automatic_monthly',due_days:9,environment:'test'},'The website must read the private file without exported shell variables');
+ const fileOrder={...order,submission_id:'00000000-0000-4000-8000-000000000009'};assert.equal((await post(fileOrder)).status,202);
+ const records=await Promise.all((await readdir(path.join(storage,'test/orders'))).map(async file=>JSON.parse(await readFile(path.join(storage,'test/orders',file),'utf8'))));
+ const fileRecord=records.find(record=>record.id===fileOrder.submission_id);assert.equal(fileRecord.price,'price_file');assert.equal(fileRecord.due_days,9);
+ const fileSignature='t='+t+',v1='+createHmac('sha256',fileSettings.IG_STRIPE_WEBHOOK_SECRET).update(t+'.'+body).digest('hex');
+ assert.equal((await fetch(url+'/api/stripe-webhook',{method:'POST',headers:{'Stripe-Signature':fileSignature},body})).status,200,'Webhook verification must also use the private file');
+ await writeFile(privateFile,privateContents.replace('IG_BILLING_ENABLED="1"','IG_BILLING_ENABLED="0"'));
+ assert.equal((await (await fetch(url+'/api/forms?configuration=1')).json()).billing_mode,'manual','Changes should apply on the next request without a PHP restart');
+ await writeFile(privateFile,'invalid private configuration');
+ response=await fetch(url+'/api/forms?configuration=1');assert.equal(response.status,503);assert.ok(!(await response.text()).includes('rk_test_'),'Broken private files must fail safely instead of falling back to other credentials');
+ await writeFile(privateFile,privateContents);
+ if(process.platform!=='win32'){await chmod(privateFile,0o644);assert.equal((await fetch(url+'/api/forms?configuration=1')).status,503,'Private configuration needs owner-only permissions');await chmod(privateFile,0o600);}
  console.log('Passed: production PHP HTTP queue, server amount/country, duplicate and changed-order handling, consent modes, validation, origin checks, webhook signatures, private errors and disabled billing. No external requests or emails.');
+ console.log('Passed: shared private file loading in HTTP and CLI, literal quoted values, owner-only permissions, invalid-file rejection, file precedence and updates without a PHP restart.');
 }finally{await stop();assert.equal(path.dirname(storage),tmpdir());assert.ok(path.basename(storage).startsWith('ig-billing-http-'));await rm(storage,{recursive:true,force:true});}
