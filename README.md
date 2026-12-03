@@ -4,7 +4,7 @@ Source for https://intuitive-gaming.com.
 
 Edit the pages, styles and images in `public/`. Upload the contents of `public/` to the webhost document root, preserving `assets/` and `api/`. The Nginx/PHP handler is `public/api/forms.php`. The original Worker handler is in `worker/`.
 
-Run checks with Node.js:
+Run checks with Node.js and PHP 8.0+ CLI (set `PHP_BIN` if needed):
 
 ```sh
 npm run build
@@ -12,11 +12,14 @@ npm test
 node scripts/verify-seo.mjs
 ```
 
-Tests mock webhook delivery; no Telegram messages are sent. These tests cover the Worker, not PHP. The webhost needs PHP 8 with cURL.
+Tests cover the Worker and production PHP billing endpoint, using mocked Stripe/n8n delivery and a local PHP server. No real emails or Telegram messages are sent. The webhost and billing cron worker need PHP 8.0+ with cURL.
 
-For [manual Stripe invoicing](docs/stripe-invoicing.md), keep the existing n8n
-Telegram notification flow. After reviewing an order, create and email its
-invoice from Stripe. This process needs no Stripe API key or website integration.
+For [automatic monthly Stripe invoicing](docs/stripe-invoicing.md), the existing
+PHP form saves a private order and a cron worker creates the Stripe customer,
+monthly subscription and emailed invoice. n8n remains notification-only. This is
+disabled until private Stripe credentials, durable storage, the signed webhook
+and cron are configured on the existing webhost. The Worker preview retains
+manual invoicing. GitHub push alone does not activate or deploy billing.
 
 The homepage's **Test ping** button opens one WebSocket connection directly to
 `wss://ping.intuitive-gaming.com/latency-ws`. It excludes connection/TLS setup

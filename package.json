@@ -1,1 +1,1 @@
-{"name":"intuitive-hosting","private":true,"type":"module","scripts":{"build":"node scripts/build.mjs","test":"node scripts/verify.mjs"}}
+{"name":"intuitive-hosting","private":true,"type":"module","scripts":{"build":"node scripts/build.mjs","test":"node scripts/verify.mjs && node scripts/verify-billing.mjs","test:billing":"node scripts/verify-billing.mjs"}}

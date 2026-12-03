@@ -13,6 +13,24 @@ function clean($value, int $max = 2000): string {
     $value = trim($value);
     return function_exists('mb_substr') ? mb_substr($value, 0, $max, 'UTF-8') : substr($value, 0, $max);
 }
+require __DIR__ . '/billing.php';
+$billing = billing_config();
+$billingMode = $billing['enabled'] ? 'automatic_monthly' : 'manual';
+$billingSetupError = false;
+try {
+    if ($billing['enabled']) {
+        billing_validate_config($billing);
+        $billingStore = new BillingStore($billing['storage'], $billing['mode']);
+    }
+} catch (Throwable $e) {
+    $billingSetupError = true;
+}
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && ($_GET['configuration'] ?? '') === '1') {
+    if ($billingSetupError) reply(['error' => 'Ordering is temporarily unavailable. Please email contact@intuitive-gaming.com.'], 503);
+    $configuration = ['billing_mode' => $billingMode, 'due_days' => $billing['due_days']];
+    if ($billing['enabled']) $configuration['environment'] = $billing['mode'];
+    reply($configuration);
+}
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') reply(['error' => 'Method not allowed.'], 405);
 $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
 $host = strtolower(explode(':', $_SERVER['HTTP_HOST'] ?? '')[0]);
@@ -38,6 +56,8 @@ if ($type === 'contact_form') {
     $payload['message'] = clean($raw['message'] ?? '', 5000);
     if ($payload['subject'] === '' || strlen($payload['message']) < 10) reply(['error' => 'Please add a subject and a message of at least 10 characters.'], 400);
 } else {
+    if ($billingSetupError) reply(['error' => 'Ordering is temporarily unavailable. Please email contact@intuitive-gaming.com.'], 503);
+    if (($raw['billing_mode'] ?? 'manual') !== $billingMode) reply(['error' => 'The billing process has changed. Please reload this page and review your order again.'], 409);
     $games = ['cod1' => 'Call of Duty', 'uo' => 'Call of Duty: United Offensive', 'cod2' => 'Call of Duty 2', 'cod4' => 'Call of Duty 4'];
     $gameId = $raw['game_id'] ?? '';
     $slots = filter_var($raw['slots'] ?? null, FILTER_VALIDATE_INT);
@@ -46,8 +66,32 @@ if ($type === 'contact_form') {
         $payload[$key] = clean($raw[$key] ?? '', 160);
         if ($payload[$key] === '') reply(['error' => 'Please complete your billing address.'], 400);
     }
+    if ($billing['enabled']) {
+        $countryCode = clean($raw['country_code'] ?? '', 2);
+        $countries = billing_countries();
+        if (!isset($countries[$countryCode])) reply(['error' => 'Please choose a valid billing country.'], 400);
+        if (strlen($payload['phone']) > 20) reply(['error' => 'Please use a phone number of at most 20 characters.'], 400);
+        $payload['country_code'] = $countryCode;
+        $payload['country'] = $countries[$countryCode];
+    }
     if (($raw['invoice_acknowledged'] ?? false) !== true) reply(['error' => 'Please confirm the invoice and setup process.'], 400);
     $payload = array_merge($payload, ['game_id' => $gameId, 'game' => $games[$gameId], 'slots' => $slots, 'currency' => 'EUR', 'price_per_slot' => 0.30, 'monthly_total' => round($slots * 0.30, 2), 'billing_period' => 'monthly', 'company' => clean($raw['company'] ?? '', 160), 'server_name' => clean($raw['server_name'] ?? '', 160), 'discord' => clean($raw['discord'] ?? '', 120), 'message' => clean($raw['message'] ?? '', 5000), 'payment_method' => 'invoice', 'payment_status' => 'awaiting_invoice', 'invoice_acknowledged' => true]);
+    if ($billing['enabled']) {
+        $payload['billing_mode'] = $billingMode;
+        $payload['invoice_due_days'] = $billing['due_days'];
+        $payload['consent_version'] = 'monthly-invoice-2026-12-03';
+        try {
+            $ip = $_SERVER['REMOTE_ADDR'] ?? '';
+            // Only our local reverse proxy may supply the client IP header.
+            if (in_array($ip, ['127.0.0.1', '::1'], true)) $ip = $_SERVER['HTTP_X_REAL_IP'] ?? $ip;
+            $billingStore->enqueue($payload, $billing, $ip);
+        } catch (BillingException $e) {
+            reply(['error' => $e->httpStatus < 500 ? $e->getMessage() : 'We could not save your order. Please try again shortly.'], $e->httpStatus);
+        } catch (Throwable $e) {
+            reply(['error' => 'We could not save your order. Please try again shortly.'], 503);
+        }
+        reply(['ok' => true, 'submission_id' => $id, 'billing_mode' => $billingMode], 202);
+    }
 }
 if (!function_exists('curl_init')) reply(['error' => 'Form delivery is unavailable. Please email contact@intuitive-gaming.com.'], 503);
 $curl = curl_init('https://n8n.fertekz.com/webhook/contact-forms');

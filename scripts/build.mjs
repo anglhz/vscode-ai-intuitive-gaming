@@ -1,8 +1,8 @@
 import {readFile,writeFile,mkdir,rm,readdir} from 'node:fs/promises';
 import path from 'node:path';
 const root=process.cwd(),assets={};
-const types={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.webp':'image/webp','.png':'image/png','.svg':'image/svg+xml','.ico':'image/x-icon','.xml':'application/xml; charset=utf-8','.txt':'text/plain; charset=utf-8'};
-async function scan(dir){for(const entry of await readdir(path.join(root,'public',dir),{withFileTypes:true})){const rel=path.posix.join(dir,entry.name);if(entry.isDirectory())await scan(rel);else assets['/'+rel]={type:types[path.extname(rel)]||'application/octet-stream',data:(await readFile(path.join(root,'public',rel))).toString('base64')};}}
+const types={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.json':'application/json; charset=utf-8','.webp':'image/webp','.png':'image/png','.svg':'image/svg+xml','.ico':'image/x-icon','.xml':'application/xml; charset=utf-8','.txt':'text/plain; charset=utf-8'};
+async function scan(dir){for(const entry of await readdir(path.join(root,'public',dir),{withFileTypes:true})){const rel=path.posix.join(dir,entry.name);if(entry.isDirectory())await scan(rel);else if(path.extname(rel).toLowerCase()!=='.php')assets['/'+rel]={type:types[path.extname(rel)]||'application/octet-stream',data:(await readFile(path.join(root,'public',rel))).toString('base64')};}}
 await scan('');
 const manifest=JSON.parse(await readFile('.openai/hosting.json','utf8'));delete manifest.static;await writeFile('.openai/hosting.json',JSON.stringify(manifest,null,2)+'\n');
 await rm('dist',{recursive:true,force:true});await mkdir('dist/server',{recursive:true});await mkdir('dist/.openai',{recursive:true});

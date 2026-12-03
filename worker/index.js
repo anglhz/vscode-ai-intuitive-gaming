@@ -7,6 +7,8 @@ export default {
   const url=new URL(request.url);
   if(['GET','HEAD'].includes(request.method) && (url.hostname==='www.intuitive-gaming.com' || (url.hostname==='intuitive-gaming.com' && url.protocol==='http:'))){url.hostname='intuitive-gaming.com';url.protocol='https:';return Response.redirect(url.href,301);} 
   if(url.pathname !== '/api/forms') return serveAsset(url.pathname,request);
+  // Automatic invoicing runs on the production PHP host with a private durable queue.
+  if(request.method === 'GET' && url.searchParams.get('configuration') === '1') return json({billing_mode:'manual',due_days:7});
   if(request.method !== 'POST') return json({error:'Method not allowed.'},405);
   const origin=request.headers.get('Origin');
   if(origin && origin!==url.origin) return json({error:'Please submit from this website.'},403);
@@ -25,7 +27,8 @@ export default {
    payload.subject=text(raw.subject,160);payload.message=text(raw.message,5000);
    if(!payload.subject || payload.message.length<10)return json({error:'Please add a subject and a message of at least 10 characters.'},400);
   }else{
-   const slots=Number(raw.slots),game=GAMES[raw.game_id];
+   if((raw.billing_mode||'manual')!=='manual')return json({error:'The billing process has changed. Please reload this page and review your order again.'},409);
+   const slots=Number(raw.slots),game=Object.hasOwn(GAMES,raw.game_id)?GAMES[raw.game_id]:null;
    if(!game || !Number.isInteger(slots) || slots<10 || slots>64)return json({error:'Please choose a valid game and slot count.'},400);
    for(const key of ['address','city','postal_code','country']){payload[key]=text(raw[key],160);if(!payload[key])return json({error:'Please complete your billing address.'},400);}
    if(raw.invoice_acknowledged!==true)return json({error:'Please confirm the invoice and setup process.'},400);

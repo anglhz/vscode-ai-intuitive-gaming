@@ -2,3 +2,5 @@
 *.webp binary
 *.png binary
 *.ico binary
+*.sh text eol=lf
+*.env.example text eol=lf

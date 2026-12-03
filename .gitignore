@@ -5,3 +5,7 @@ dist/
 *.log
 .DS_Store
 Thumbs.db
+.tools/
+var/
+*.local.php
+billing.env
