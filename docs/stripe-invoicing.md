@@ -67,9 +67,13 @@ The Worker build excludes PHP source files from its public assets.
 The sandbox endpoint has already been created and verified through the connected
 Stripe account: `we_1Uifj1DOlGS7scpUvWwp7muX` (eight events, API version
 `2026-11-18.endive`). Select this existing destination in the sandbox rather than
-creating a second one. Its signing secret still needs to be configured privately
-on the webhost. The public route reaches PHP; event signature processing and
-delivery have not yet been verified with the host's configuration.
+creating a second one. The private configuration and worker price check have
+passed on the webhost, and the site-user cron entry is installed. On 2026-12-03,
+a metadata-only update to the existing sandbox test subscription produced event
+`evt_1UigK7DOlGS7scpUiS9DLn1W`; Stripe confirmed successful webhook delivery.
+The public handler also correctly rejected an unsigned request. This verifies
+the deployed signing secret. A full website order, generated invoice and paid
+invoice event still need testing before live billing is activated.
 
 For a new environment (including live mode), use Stripe **Workbench / Developers
 → Webhooks** to add a snapshot event destination with the following configuration:
