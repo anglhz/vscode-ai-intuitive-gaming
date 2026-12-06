@@ -72,8 +72,11 @@ passed on the webhost, and the site-user cron entry is installed. On 2026-12-03,
 a metadata-only update to the existing sandbox test subscription produced event
 `evt_1UigK7DOlGS7scpUiS9DLn1W`; Stripe confirmed successful webhook delivery.
 The public handler also correctly rejected an unsigned request. This verifies
-the deployed signing secret. A full website order, generated invoice and paid
-invoice event still need testing before live billing is activated.
+the deployed signing secret. A website test order for 21 slots subsequently
+created a EUR 6.30 subscription invoice (`in_1UigPKDOlGS7scpUO8TnpaGb`), and
+Stripe recorded the worker's automatic `invoice.sent` request as event
+`evt_1UigPMDOlGS7scpUfT0KYeRk`. Sandbox sending is therefore verified at the API
+level. A paid invoice event and actual live email delivery still need testing.
 
 For a new environment (including live mode), use Stripe **Workbench / Developers
 → Webhooks** to add a snapshot event destination with the following configuration:
@@ -230,20 +233,72 @@ an address you control during a controlled live test before opening live orders.
 
 ## 5. Activate live invoicing
 
+The website code, Nginx route and cron job stay in place. Sandbox records remain
+in the sandbox; do not copy test customers, invoices or subscriptions into live
+mode. The connected ChatGPT Stripe account currently exposes only the sandbox,
+so create the live resources in your intended live Stripe Dashboard account.
+
 1. Complete Stripe account activation and review your business/invoice details.
 2. In the intended live account, create an active **EUR 0.30 monthly recurring
    price** and a restricted **live** API key. Sandbox price IDs cannot be used live.
-3. Add the same live webhook destination and events, and copy its own signing
-   secret. Update the private billing.env file with the matching live key,
-   price, signing secret and `IG_STRIPE_MODE=live`. Keep mode-specific records intact.
+   The intended live price supplied on 2026-12-06 is
+   `price_1UhpewDAcYuANKcgE8fqcWNU`. It still needs verification with the live
+   key using `--check` before activation; the ChatGPT connection cannot verify it.
+3. Add the same webhook URL in **live mode**, with the eight events listed in
+   section 3 and API version `2026-11-18.endive`. Copy its own signing secret
+   privately; the sandbox signing secret will not verify live events.
 4. In Stripe **Settings → Billing → Subscriptions and emails**, enable
    **Send finalized invoices to customers**. This is required for automatically
    emailed monthly renewals. Review reminders, unpaid-subscription handling and
    cancellation settings. These Dashboard settings can also affect your other
    site's invoices in the same Stripe account.
-5. Run `--check`, reload the form, and verify a controlled live order and actual
-   invoice email at an address you control. Check a real paid invoice and webhook
-   before provisioning. Review Stripe's Billing/Invoicing pricing before launch.
+5. Finish a sandbox payment using Stripe's test payment details, then verify the
+   `invoice.paid` event and the private order record before switching modes.
+6. Temporarily set `IG_BILLING_ENABLED=0` in the private file and save. This
+   disables automatic new-order processing while preparing the live values.
+   Back up the private sandbox configuration with owner-only permissions:
+
+   ```sh
+   cp -p ~/.config/intuitive-gaming/billing.env ~/.config/intuitive-gaming/billing.sandbox.env
+   nano ~/.config/intuitive-gaming/billing.env
+   ```
+
+   Replace the mode, key, price and webhook secret together. Keep the enabled
+   flag at `0` while checking. Edit the values privately on the host:
+
+   ```sh
+   IG_BILLING_ENABLED=0
+   IG_STRIPE_MODE=live
+   IG_STRIPE_SECRET_KEY='REPLACE_WITH_RESTRICTED_LIVE_KEY'
+   IG_STRIPE_PRICE_ID=price_1UhpewDAcYuANKcgE8fqcWNU
+   IG_STRIPE_WEBHOOK_SECRET='REPLACE_WITH_LIVE_ENDPOINT_SIGNING_SECRET'
+   IG_BILLING_STORAGE_DIR=/home/intuitive-gaming/.local/share/intuitive-billing
+   IG_INVOICE_DUE_DAYS=7
+   ```
+
+   Run:
+
+   ```sh
+   ~/.config/intuitive-gaming/run-billing.sh --check
+   ```
+
+   Expect `Billing configuration verified: live, EUR 0.30/slot/month, 7 days to pay.`
+   This checks access and pricing; it does not create an invoice or charge anyone.
+7. Set `IG_BILLING_ENABLED=1`, save, and confirm the public configuration endpoint
+   shows `automatic_monthly` and `environment: live`. Verify the first genuine
+   order's invoice email and payment webhook before provisioning. Payment tests
+   use sandbox test details; do not make artificial live card payments to test.
+   If checking live email delivery with an invoice to an address you control,
+   void any invoice that does not represent a genuine sale and cancel the
+   corresponding subscription so it does not keep renewing.
+8. After the live switch is verified, disable the old sandbox webhook destination
+   for this URL so future sandbox events are not sent to the live handler. Keep
+   the mode-specific private ledgers. Existing Stripe subscriptions continue
+   independently of the website's enabled flag; cancel any disposable test
+   subscriptions in their own sandbox when finished.
+
+Review Stripe's Billing/Invoicing pricing before launch. This integration keeps
+automatic Stripe Tax collection off, as previously requested.
 
 The first invoice is finalized with automatic advancement off and explicitly
 sent once by this worker. Automatic reminders for that first invoice are off;
